@@ -2,7 +2,6 @@ from enum import Enum
 from dataclasses import dataclass
 from typing import Tuple, List, Literal
 
-
 class Button(Enum):
     Y           = 0x01
     B           = 0x02
@@ -41,7 +40,6 @@ class Command(Enum):
     RELINQUISH_WRITE    = 0X01
     BUTTON_COMMAND      = 0X02
 
-
 @dataclass
 class ControllerState:
     pressed_buttons: List[Button]
@@ -49,14 +47,16 @@ class ControllerState:
     left_stick_pos: Tuple[int, int]
     right_stick_pos: Tuple[int, int]
 
-
 @dataclass
 class StickWrite:
     x: int
     y: int
     stick: Literal["l", "r"]
 
-type ControllerInput = Button | Hat | StickWrite
+@dataclass
+class ControllerInput:
+    value: Button | Hat | StickWrite
+    duration_ms: int
 
 @dataclass
 class ControllerWrite:

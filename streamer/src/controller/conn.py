@@ -20,11 +20,15 @@ A connection to the controller over bluetooth low energy
 class ControllerConnection:
     def __init__(self):
         self.client: BleakClient | None = None
+        self._disconnected = asyncio.Event()
 
     def on_disconnect(self, client: BleakClient):
+        if self.client is not client:
+            return
+
         self.client = None
+        self._disconnected.set()
         print("Device disconnected")
-        pass
 
     async def attempt_discover_and_connect(self):
         print("Attempting controller connect")
@@ -33,22 +37,27 @@ class ControllerConnection:
         if device is None:
             return
 
-        self.client = BleakClient(address_or_ble_device=device, disconnected_callback=self.on_disconnect)
-        await self.client.connect()
+        client = BleakClient(address_or_ble_device=device, disconnected_callback=self.on_disconnect)
+        self._disconnected.clear()
+        self.client = client
+        await client.connect()
 
-        if self.client.is_connected:
-            print(f"Hooray! Connected successfully. name={self.client.name} address={self.client.address}")
+        if self.client is client and client.is_connected:
+            print(f"Hooray! Connected successfully. name={client.name} address={client.address}")
         else:
             print("Connection failed")
 
-        pass
+    async def wait_until_disconnected(self) -> None:
+        if self.client is not None and self.client.is_connected:
+            await self._disconnected.wait()
 
     async def shutdown(self):
-        if self.client is None:
+        client = self.client
+        if client is None:
             return
 
-        await self.client.disconnect()
-        self.client = None
+        await client.disconnect()
+        self.on_disconnect(client)
 
     # TODO: Reading Controller State
     async def get_state(self) -> ControllerState | None:
@@ -84,21 +93,27 @@ class ControllerConnection:
         
         for inp in inputs:
             data.extend(inp.command.value.to_bytes(1, 'little'))
-            if inp.command == Command.BUTTON_COMMAND:
-                if isinstance(inp.input, Button):
+            if inp.command == Command.BUTTON_COMMAND and inp.input:
+                if isinstance(inp.input.value, Button):
                     data.extend(ButtonType.BUTTON.value.to_bytes(4, 'little'))
-                    data.extend(inp.input.value.to_bytes(2, 'little'))
-                elif isinstance(inp.input, Hat):
+                    data.extend(inp.input.value.value.to_bytes(2, 'little'))
+                    data.extend(b"\x00\x00")
+                    data.extend(inp.input.duration_ms.to_bytes(4, 'little'))
+                elif isinstance(inp.input.value, Hat):
                     data.extend(ButtonType.HAT.value.to_bytes(4, 'little'))
-                    data.extend(inp.input.value.to_bytes(2, 'little'))
-                elif isinstance(inp.input, StickWrite) and inp.input.stick == 'l':
+                    data.extend(inp.input.value.value.to_bytes(2, 'little'))
+                    data.extend(b"\x00\x00")
+                    data.extend(inp.input.duration_ms.to_bytes(4, 'little'))
+                elif isinstance(inp.input.value, StickWrite) and inp.input.value.stick == 'l':
                     data.extend(ButtonType.L_STICK_POS.value.to_bytes(4, 'little'))
-                    data.extend(inp.input.x.to_bytes(2, 'little'))
-                    data.extend(inp.input.y.to_bytes(2, 'little'))
-                elif isinstance(inp.input, StickWrite) and inp.input.stick == 'r':
+                    data.extend(inp.input.value.x.to_bytes(2, 'little'))
+                    data.extend(inp.input.value.y.to_bytes(2, 'little'))
+                    data.extend(inp.input.duration_ms.to_bytes(4, 'little'))
+                elif isinstance(inp.input.value, StickWrite) and inp.input.value.stick == 'r':
                     data.extend(ButtonType.R_STICK_POS.value.to_bytes(4, 'little'))
-                    data.extend(inp.input.x.to_bytes(2, 'little'))
-                    data.extend(inp.input.y.to_bytes(2, 'little'))
+                    data.extend(inp.input.value.x.to_bytes(2, 'little'))
+                    data.extend(inp.input.value.y.to_bytes(2, 'little'))
+                    data.extend(inp.input.duration_ms.to_bytes(4, 'little'))
                 else:
                     raise ValueError("Invalid Controller Input")
 
@@ -106,10 +121,11 @@ class ControllerConnection:
         
 
     def _bytestream_to_state(self, bytes: bytearray):
-        button_bitmap = int(bytes[:2])
-        hat_pos = bytes[3]
-        left_stick = (bytes[4], bytes[5])
-        right_stick = (bytes[6], bytes[7])
+        print("Transforming byte stream... ", bytes)
+        button_bitmap = int.from_bytes(bytes[:2], byteorder="little")
+        hat_pos = bytes[2]
+        left_stick = (bytes[3], bytes[4])
+        right_stick = (bytes[5], bytes[6])
 
         pressed_buttons: List[Button] = []
         for button in Button:
