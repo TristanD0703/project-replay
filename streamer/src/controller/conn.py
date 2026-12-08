@@ -1,7 +1,18 @@
 import asyncio
 from bleak import BleakScanner, BleakClient
+from uuid import UUID
+from typing import Callable, List
+
+from bleak.backends.characteristic import BleakGATTCharacteristic
+
+from .conn_types import Button, ControllerState, ControllerWrite, Hat, Command, StickWrite, ButtonType
 
 CONTROLLER_DEVICE_NAME="NX_USB_DEVICE"
+CONTROLLER_SERVICE_UUID=UUID("a2920393bbbb6cb28e4e7e54945c4088")
+CONTROLLER_STATE_CHAR_UUID=UUID("31ac59929fc58784d14e72c569b9a62c")
+BUTTON_CHAR_UUID=UUID("75c76f70c8dff385694427a8d0cce653")
+
+CONTROLLER_PROTOCOL_VERSION=0
 
 """
 A connection to the controller over bluetooth low energy
@@ -17,8 +28,8 @@ class ControllerConnection:
 
     async def attempt_discover_and_connect(self):
         print("Attempting controller connect")
-        device = await BleakScanner.find_device_by_name(name=CONTROLLER_DEVICE_NAME) 
-        
+        device = await BleakScanner.find_device_by_name(name=CONTROLLER_DEVICE_NAME)
+
         if device is None:
             return
 
@@ -29,12 +40,87 @@ class ControllerConnection:
             print(f"Hooray! Connected successfully. name={self.client.name} address={self.client.address}")
         else:
             print("Connection failed")
-        
+
         pass
 
     async def shutdown(self):
         if self.client is None:
             return
-        
+
         await self.client.disconnect()
         self.client = None
+
+    # TODO: Reading Controller State
+    async def get_state(self) -> ControllerState | None:
+        if not self.client or not self.client.is_connected:
+            return None
+
+        res = await self.client.read_gatt_char(CONTROLLER_STATE_CHAR_UUID)
+        return self._bytestream_to_state(res)
+
+
+    # TODO: Subscribe to Controller State (callback per update)
+    async def subscribe_state(self, cb: Callable[[ControllerState], None]):
+        if not self.client or not self.client.is_connected:
+            return None
+
+        def callback(char: BleakGATTCharacteristic, bytes: bytearray):
+            state = self._bytestream_to_state(bytes)
+            cb(state)
+
+        await self.client.start_notify(CONTROLLER_STATE_CHAR_UUID, callback)
+
+    async def unsubscribe_state(self):
+        if not self.client or not self.client.is_connected:
+            return None
+        await self.client.stop_notify(CONTROLLER_STATE_CHAR_UUID)
+
+    # TODO: Write to button
+    async def write_controller(self, inputs: List[ControllerWrite]):
+        if not self.client or not self.client.is_connected:
+            return None
+
+        data = bytearray([CONTROLLER_PROTOCOL_VERSION])
+        
+        for inp in inputs:
+            data.extend(inp.command.value.to_bytes(1, 'little'))
+            if inp.command == Command.BUTTON_COMMAND:
+                if isinstance(inp.input, Button):
+                    data.extend(ButtonType.BUTTON.value.to_bytes(4, 'little'))
+                    data.extend(inp.input.value.to_bytes(2, 'little'))
+                elif isinstance(inp.input, Hat):
+                    data.extend(ButtonType.HAT.value.to_bytes(4, 'little'))
+                    data.extend(inp.input.value.to_bytes(2, 'little'))
+                elif isinstance(inp.input, StickWrite) and inp.input.stick == 'l':
+                    data.extend(ButtonType.L_STICK_POS.value.to_bytes(4, 'little'))
+                    data.extend(inp.input.x.to_bytes(2, 'little'))
+                    data.extend(inp.input.y.to_bytes(2, 'little'))
+                elif isinstance(inp.input, StickWrite) and inp.input.stick == 'r':
+                    data.extend(ButtonType.R_STICK_POS.value.to_bytes(4, 'little'))
+                    data.extend(inp.input.x.to_bytes(2, 'little'))
+                    data.extend(inp.input.y.to_bytes(2, 'little'))
+                else:
+                    raise ValueError("Invalid Controller Input")
+
+        await self.client.write_gatt_char(BUTTON_CHAR_UUID, data)
+        
+
+    def _bytestream_to_state(self, bytes: bytearray):
+        button_bitmap = int(bytes[:2])
+        hat_pos = bytes[3]
+        left_stick = (bytes[4], bytes[5])
+        right_stick = (bytes[6], bytes[7])
+
+        pressed_buttons: List[Button] = []
+        for button in Button:
+            if button_bitmap & button.value:
+                pressed_buttons.append(button)
+
+
+        cont_state = ControllerState(
+                left_stick_pos=left_stick,
+                right_stick_pos=right_stick,
+                hat_direction=Hat(hat_pos),
+                pressed_buttons=pressed_buttons
+        )
+        return cont_state

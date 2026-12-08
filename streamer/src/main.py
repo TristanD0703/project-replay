@@ -1,8 +1,12 @@
 import asyncio
-from .controller.controller import Controller
+from .controller.conn import ControllerConnection
 
 async def main():
-    controller = Controller()
-    await controller.start()
+    conn = ControllerConnection()
+    await conn.attempt_discover_and_connect()
+
+    await conn.subscribe_state(lambda state: print(state))
+
+
 
 asyncio.run(main())
