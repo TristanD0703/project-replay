@@ -20,6 +20,8 @@ A connection to the controller over bluetooth low energy
 class ControllerConnection:
     def __init__(self):
         self.client: BleakClient | None = None
+        self._subscribed: bool = False
+        self._last_sub_read: ControllerState | None = None
         self._disconnected = asyncio.Event()
 
     def on_disconnect(self, client: BleakClient):
@@ -28,6 +30,8 @@ class ControllerConnection:
 
         self.client = None
         self._disconnected.set()
+        self._subscribed = False
+        self._last_sub_read = None
         print("Device disconnected")
 
     async def attempt_discover_and_connect(self):
@@ -47,10 +51,16 @@ class ControllerConnection:
         else:
             print("Connection failed")
 
+    """
+    Blocks until the controller disconnects
+    """
     async def wait_until_disconnected(self) -> None:
         if self.client is not None and self.client.is_connected:
             await self._disconnected.wait()
 
+    """
+    Disconnects from the peer device and sends disconnect notifications
+    """
     async def shutdown(self):
         client = self.client
         if client is None:
@@ -59,34 +69,51 @@ class ControllerConnection:
         await client.disconnect()
         self.on_disconnect(client)
 
-    # TODO: Reading Controller State
+    """
+    Reads the current state of the connected controller. Provides all buttons pressed.
+    """
     async def get_state(self) -> ControllerState | None:
         if not self.client or not self.client.is_connected:
             return None
 
+        if self._subscribed and self._last_sub_read:
+            return self._last_sub_read
+
         res = await self.client.read_gatt_char(CONTROLLER_STATE_CHAR_UUID)
         return self._bytestream_to_state(res)
 
-
-    # TODO: Subscribe to Controller State (callback per update)
+    """
+    Calls the callback with the new state when an update is received from the controller.
+    """
     async def subscribe_state(self, cb: Callable[[ControllerState], None]):
         if not self.client or not self.client.is_connected:
             return None
 
         def callback(char: BleakGATTCharacteristic, bytes: bytearray):
             state = self._bytestream_to_state(bytes)
+            self._last_sub_read = state
             cb(state)
 
+        self._subscribed = True
         await self.client.start_notify(CONTROLLER_STATE_CHAR_UUID, callback)
 
+    """
+    Disables receiving updates from the connected controller.
+    """
     async def unsubscribe_state(self):
         if not self.client or not self.client.is_connected:
             return None
-        await self.client.stop_notify(CONTROLLER_STATE_CHAR_UUID)
 
-    # TODO: Write to button
+        await self.client.stop_notify(CONTROLLER_STATE_CHAR_UUID)
+        self._subscribed = False
+        self._last_sub_read = None
+
+    """
+    Given the list of commands to send the controller, deserializes and send
+    to the controller according to the controller protocol.
+    """
     async def write_controller(self, inputs: List[ControllerWrite]):
-        if not self.client or not self.client.is_connected:
+        if not self.client or not self.client.is_connected or len(inputs) == 0:
             return None
 
         data = bytearray([CONTROLLER_PROTOCOL_VERSION])
@@ -120,8 +147,10 @@ class ControllerConnection:
         await self.client.write_gatt_char(BUTTON_CHAR_UUID, data)
         
 
+    """
+    Deserializes bytes to controller state object according to the controller protocol.
+    """
     def _bytestream_to_state(self, bytes: bytearray):
-        print("Transforming byte stream... ", bytes)
         button_bitmap = int.from_bytes(bytes[:2], byteorder="little")
         hat_pos = bytes[2]
         left_stick = (bytes[3], bytes[4])

@@ -53,6 +53,9 @@ class StickWrite:
     y: int
     stick: Literal["l", "r"]
 
+STICK_CENTER=128
+STICK_MAX=255
+
 @dataclass
 class ControllerInput:
     value: Button | Hat | StickWrite

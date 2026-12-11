@@ -1,4 +1,6 @@
 import asyncio
+import signal
+
 from .controller.conn import ControllerConnection
 from .controller.conn_types import Button, Command, ControllerInput, ControllerWrite, Hat, StickWrite
 
@@ -25,6 +27,21 @@ async def exercise_controller(conn: ControllerConnection) -> None:
 
 async def main():
     conn = ControllerConnection()
+    loop = asyncio.get_running_loop()
+    main_task = asyncio.current_task()
+    assert main_task is not None
+    stopping = False
+
+    def request_shutdown() -> None:
+        nonlocal stopping
+        if not stopping:
+            stopping = True
+            main_task.cancel()
+
+    signals = (signal.SIGINT, signal.SIGTERM)
+    for sig in signals:
+        loop.add_signal_handler(sig, request_shutdown)
+
     try:
         await conn.attempt_discover_and_connect()
         await conn.subscribe_state(print)
@@ -32,8 +49,17 @@ async def main():
             input_sequence = tasks.create_task(exercise_controller(conn))
             await conn.wait_until_disconnected()
             input_sequence.cancel()
+    except asyncio.CancelledError:
+        if not stopping:
+            raise
+        print("Gracefully shutting down...")
     finally:
-        await conn.shutdown()
+        stopping = True
+        try:
+            await conn.shutdown()
+        finally:
+            for sig in signals:
+                loop.remove_signal_handler(sig)
 
 
 asyncio.run(main())
