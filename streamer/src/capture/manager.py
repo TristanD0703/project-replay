@@ -9,6 +9,14 @@ PLATFORM_LINUX='linix'
 PLATFORM_WINDOWS='win32'
 PLATFORM_MAC='darwin'
 
+MAC_FFMPEG_VIDEO_CODEC='h264_videotoolbox'
+MAC_FFMPEG_AUDIO_CODEC='aac'
+MAC_VIDEO_BACKEND='avfoundation'
+
+PIXEL_FORMAT='yuv420p'
+FFMPEG_VIDEO_FORMAT='flv'
+STREAM_DESTINATION="test.flv"
+
 @dataclass
 class DeviceList:
     """
@@ -43,13 +51,39 @@ class CaptureManager:
 
     def begin_stream(
             self, 
-            video_width: int, 
-            video_height: int, 
-            framerate: int,
-            bitrate: int,
+            video_width_px: int, 
+            video_height_px: int, 
+            framerate_hz: int,
+            video_bitrate_kb: int,
+            audio_bitrate_kb: int,
             video_device: str,
             audio_device: str,
     ):
+        input = f"{video_device}:{audio_device}"
+        video_size = f"{video_width_px}x{video_height_px}"
+        video_bitrate = f"{video_bitrate_kb}k"
+        audio_bitrate = f"{audio_bitrate_kb}k"
+        i_frame_rate = f"{framerate_hz}"
+        framerate = f"{framerate_hz}"
+        
+        args = [
+            "ffmpeg", 
+            "-f", MAC_VIDEO_BACKEND, 
+            '-framerate', framerate,
+            "-video_size", video_size,
+            "-i", input,
+            "-c:v", MAC_FFMPEG_VIDEO_CODEC,
+            "-b:v", video_bitrate,
+            "-g", i_frame_rate,
+            "-pix_fmt", PIXEL_FORMAT,
+            "-c:a", MAC_FFMPEG_AUDIO_CODEC,
+            "-b:a", audio_bitrate,
+            "-f", FFMPEG_VIDEO_FORMAT,
+            "-af", "aresample=async=1000:first_pts=0",
+            STREAM_DESTINATION
+        ]
+        self.ffmpeg_proc = subprocess.Popen(args)
+        
         pass
 
     def end_stream(self):

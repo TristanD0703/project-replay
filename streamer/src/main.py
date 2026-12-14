@@ -29,7 +29,18 @@ async def exercise_controller(conn: ControllerConnection) -> None:
 
 async def main():
     cap = CaptureManager()
-    cap.get_available_devices()
+    devices = cap.get_available_devices()
+    print(devices)
+    cap.begin_stream(
+        video_width_px=1920,
+        video_height_px=1080,
+        framerate_hz=30,
+        video_bitrate_kb=4500,
+        audio_bitrate_kb=128,
+        video_device="0",
+        audio_device="1",
+    )
+
 
     conn = ControllerConnection()
     loop = asyncio.get_running_loop()
