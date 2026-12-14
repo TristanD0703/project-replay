@@ -1,6 +1,8 @@
 import asyncio
 import signal
 
+from .capture.manager import CaptureManager
+
 from .controller.conn import ControllerConnection
 from .controller.conn_types import Button, Command, ControllerInput, ControllerWrite, Hat, StickWrite
 
@@ -26,6 +28,9 @@ async def exercise_controller(conn: ControllerConnection) -> None:
 
 
 async def main():
+    cap = CaptureManager()
+    cap.get_available_devices()
+
     conn = ControllerConnection()
     loop = asyncio.get_running_loop()
     main_task = asyncio.current_task()

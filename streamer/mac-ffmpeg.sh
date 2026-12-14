@@ -14,4 +14,5 @@ ffmpeg \
   -c:a aac \
   -b:a 128k \
   -f flv \
-  -af "aresample=async=1000:first_pts=0" \rtmp://localhost:1935/INSERTSTREAMKEYHERE
+  -af "aresample=async=1000:first_pts=0" \
+  rtmp://localhost:1935/INSERTSTREAMKEYHERE
